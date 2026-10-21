@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
+import { ActiveAlertBanner } from '../components/ActiveAlertBanner'
 import { MobileNav } from '../components/layout/MobileNav'
 import { Sidebar } from '../components/layout/Sidebar'
 import { TopBar } from '../components/layout/TopBar'
@@ -15,6 +16,7 @@ export function AppLayout() {
         <TopBar onMenu={() => setMenuOpen(true)} />
         <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
           <div className="mx-auto max-w-6xl aura-rise">
+            <ActiveAlertBanner />
             <Outlet />
           </div>
         </main>

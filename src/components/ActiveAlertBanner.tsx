@@ -1,18 +1,50 @@
 import { useEffect, useState } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
 
+type ActiveAlert = {
+  userId: string;
+  key: string;
+  alerts: string[];
+};
+
+function getStoredAlert(storageKey: string): ActiveAlert | null {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (!stored) return null;
+
+    const alert = JSON.parse(stored) as ActiveAlert;
+    return typeof alert.userId === 'string' && typeof alert.key === 'string' && Array.isArray(alert.alerts) ? alert : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ActiveAlertBanner() {
-  const [alerts, setAlerts] = useState<string[]>([]);
+  const [alert, setAlert] = useState<ActiveAlert | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    async function analyzeVitals() {
+    let cancelled = false;
+
+    async function loadActiveAlert() {
       const supabase = getSupabaseClient();
       if (!supabase) return;
 
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user || cancelled) return;
 
-      // Fetch recent measurements for trend analysis
+      const storageKey = `aura.active-health-alert:${user.id}`;
+      const dismissedKey = `aura.dismissed-health-alert:${user.id}`;
+      const storedAlert = getStoredAlert(storageKey);
+      const dismissedAlertKey = localStorage.getItem(dismissedKey);
+
+      if (storedAlert && storedAlert.key !== dismissedAlertKey) {
+        setAlert(storedAlert);
+        return;
+      }
+
+      if (storedAlert) localStorage.removeItem(storageKey);
+
       const { data: readings } = await supabase
         .from('health_measurements')
         .select('*')
@@ -20,61 +52,90 @@ export function ActiveAlertBanner() {
         .order('recorded_at', { ascending: false })
         .limit(5) as { data: Array<any> | null; error: any };
 
-      if (!readings || readings.length === 0) return;
+      if (!readings?.length || cancelled) return;
 
       const latest = readings[0];
       const detectedAlerts: string[] = [];
 
-      // 1. Oxygen Saturation Check (Sustained or critical single point)
-      if (latest.spo2_pct && latest.spo2_pct < 94) {
+      if (latest.spo2_pct !== null && latest.spo2_pct < 94) {
         detectedAlerts.push(`Low Oxygen Saturation (${latest.spo2_pct}%).`);
       }
 
-      // 2. Blood Pressure Check (Systolic >= 130 or Diastolic >= 85)
-      if (latest.systolic_mmhg && latest.systolic_mmhg >= 130) {
+      if (latest.systolic_mmhg !== null && latest.systolic_mmhg >= 130) {
         detectedAlerts.push(`Elevated Blood Pressure (${latest.systolic_mmhg}/${latest.diastolic_mmhg ?? '--'} mmHg).`);
       }
 
-      // 3. Temperature Check (> 37.5°C / 99.5°F)
-      if (latest.temperature_c && latest.temperature_c > 37.5) {
+      if (latest.temperature_c !== null && latest.temperature_c > 37.5) {
         detectedAlerts.push(`Elevated Temperature (${latest.temperature_c}°C).`);
       }
 
-      // 4. Heart Rate Check
-      if (latest.heart_rate_bpm && (latest.heart_rate_bpm > 110 || latest.heart_rate_bpm < 45)) {
+      if (latest.heart_rate_bpm !== null && (latest.heart_rate_bpm > 110 || latest.heart_rate_bpm < 45)) {
         detectedAlerts.push(`Abnormal Heart Rate (${latest.heart_rate_bpm} BPM).`);
       }
 
-      setAlerts(detectedAlerts);
-
-      // Trigger Browser/Device Notification if critical alerts exist
-      if (detectedAlerts.length > 0 && 'Notification' in window) {
-        if (Notification.permission === 'granted') {
-          new Notification('⚠️ Aura Health Alert', {
-            body: `Multiple concerns detected: ${detectedAlerts.join(' ')}`,
-            icon: '/favicon.ico'
-          });
-        } else if (Notification.permission !== 'denied') {
-          void Notification.requestPermission();
-        }
+      if (detectedAlerts.length === 0) {
+        setAlert(null);
+        return;
       }
+
+      const nextAlert: ActiveAlert = {
+        userId: user.id,
+        key: `${latest.id}:${detectedAlerts.join('|')}`,
+        alerts: detectedAlerts,
+      };
+
+      if (nextAlert.key === dismissedAlertKey) {
+        setAlert(null);
+        return;
+      }
+
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(nextAlert));
+      } catch {
+        // Keep the alert visible for this session if persistent storage is unavailable.
+      }
+      setAlert(nextAlert);
     }
 
-    void analyzeVitals();
-  }, []);
+    void loadActiveAlert();
+    return () => { cancelled = true; };
+  }, [refreshKey]);
 
-  if (alerts.length === 0) return null;
+  function dismissAlert() {
+    if (!alert) return;
+
+    try {
+      localStorage.setItem(`aura.dismissed-health-alert:${alert.userId}`, alert.key);
+      localStorage.removeItem(`aura.active-health-alert:${alert.userId}`);
+    } catch {
+      // The card can still be dismissed for the current app session.
+    }
+
+    setAlert(null);
+    setRefreshKey((value) => value + 1);
+  }
+
+  if (!alert) return null;
 
   return (
-    <div className="bg-red-950/80 border border-red-500/40 rounded-2xl p-4 text-red-200 shadow-xl backdrop-blur-md my-2 space-y-2">
-      <div className="font-bold text-sm flex items-center gap-2">
-        <span>🚨 Clinical Decision Support: Multiple Indicators Require Attention</span>
+    <section role="alert" className="my-2 space-y-2 rounded-2xl border border-red-500/40 bg-red-950/80 p-4 text-red-200 shadow-xl backdrop-blur-md">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-bold">
+          <span aria-hidden="true">🚨</span>
+          Clinical Decision Support: Attention Required
+        </h2>
+        <button
+          type="button"
+          onClick={dismissAlert}
+          className="shrink-0 rounded-lg bg-red-900/60 px-3 py-1.5 text-sm text-red-100 transition hover:bg-red-800"
+          aria-label="Dismiss health alert"
+        >
+          Dismiss
+        </button>
       </div>
-      <ul className="list-disc list-inside text-xs space-y-1 text-red-100">
-        {alerts.map((alert, index) => (
-          <li key={index}>{alert}</li>
-        ))}
+      <ul className="list-inside list-disc space-y-1 text-xs text-red-100">
+        {alert.alerts.map((message) => <li key={message}>{message}</li>)}
       </ul>
-    </div>
+    </section>
   );
 }

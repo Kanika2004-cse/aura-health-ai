@@ -16,7 +16,6 @@ import { buildHealthInsights } from '../services/insights'
 import type { MetricCardData, MetricKey, TimelineEvent } from '../types/health'
 import type { Database } from '../types/database'
 import { displayTemperature, getMeasurementSystem } from '../utils/measurementUnits'
-import { ActiveAlertBanner } from '../components/ActiveAlertBanner.tsx'
 import { HealthTrendsChart } from '../components/HealthTrendsChart'
 import { synchronizeHealthData, isNativeHealthSyncAvailable } from '../services/wearableSync';
 import { NotificationDrawer } from '../components/NotificationDrawer.tsx'
@@ -170,7 +169,6 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <ActiveAlertBanner />
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <AuraMark className="size-10" />
@@ -229,4 +227,3 @@ export function DashboardPage() {
     </div>
   )
 }
-    
