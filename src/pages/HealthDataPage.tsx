@@ -360,7 +360,7 @@ export function HealthDataPage() {
         return
       }
 
-      const { error: measurementError } = await supabase
+      const { data: savedMeasurement, error: measurementError } = await supabase
         .from('health_measurements')
         .insert({
           user_id: user.id,
@@ -375,9 +375,28 @@ export function HealthDataPage() {
           sleep_minutes: toNumber(form.sleepMinutes),
           notes: form.notes.trim() || null,
         } as any)
+        .select(`
+          id,
+          recorded_at,
+          source,
+          heart_rate_bpm,
+          resting_heart_rate_bpm,
+          spo2_pct,
+          systolic_mmhg,
+          diastolic_mmhg,
+          temperature_c,
+          steps,
+          sleep_minutes,
+          notes
+        `)
+        .single()
 
       if (measurementError) {
         throw measurementError
+      }
+
+      if (!savedMeasurement) {
+        throw new Error('Supabase did not confirm that the health reading was saved.')
       }
 
       if (form.activity) {
@@ -425,7 +444,7 @@ export function HealthDataPage() {
         }
       }
 
-      const { data: latestMeasurements } = await supabase
+      const { data: latestMeasurements, error: historyRefreshError } = await supabase
         .from('health_measurements')
         .select(
           `
@@ -447,9 +466,15 @@ export function HealthDataPage() {
         .order('recorded_at', { ascending: false })
         .limit(20)
 
-      setRecentMeasurements(
-        (latestMeasurements ?? []) as RecentMeasurement[],
-      )
+      if (historyRefreshError) {
+        console.warn('Reading saved, but health history could not be refreshed:', historyRefreshError)
+        setRecentMeasurements((current) => [
+          savedMeasurement as RecentMeasurement,
+          ...current.filter((measurement) => measurement.id !== savedMeasurement.id),
+        ].slice(0, 20))
+      } else {
+        setRecentMeasurements((latestMeasurements ?? []) as RecentMeasurement[])
+      }
 
       if (user.user_metadata?.aura_notifications_enabled !== false && latestMeasurements?.length) {
         void (async () => {
