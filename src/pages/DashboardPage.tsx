@@ -136,6 +136,7 @@ export function DashboardPage() {
   const { user } = useAuth()
   const [displayName, setDisplayName] = useState('')
   const [measurements, setMeasurements] = useState<Measurement[]>([])
+  const [recentAnalysisMeasurements, setRecentAnalysisMeasurements] = useState<Measurement[]>([])
   const [latestSteps, setLatestSteps] = useState<Pick<Measurement, 'steps' | 'recorded_at'> | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -146,6 +147,7 @@ export function DashboardPage() {
     async function loadDashboard() {
       if (!user) {
         setMeasurements([])
+        setRecentAnalysisMeasurements([])
         setLatestSteps(null)
         setDisplayName('')
         setLoading(false)
@@ -171,16 +173,19 @@ export function DashboardPage() {
         }
       }
 
-      const [profileResult, measurementsResult, stepsResult] = await Promise.all([
+      const recentWindowStart = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+      const [profileResult, measurementsResult, stepsResult, analysisResult] = await Promise.all([
         supabase.from('health_profiles').select('display_name').eq('user_id', user.id).maybeSingle(),
         supabase.from('health_measurements').select('*').eq('user_id', user.id)
           .order('recorded_at', { ascending: false }).limit(100),
         supabase.from('health_measurements').select('steps, recorded_at').eq('user_id', user.id)
           .not('steps', 'is', null).order('recorded_at', { ascending: false }).limit(1).maybeSingle(),
+        supabase.from('health_measurements').select('*').eq('user_id', user.id)
+          .gte('recorded_at', recentWindowStart).order('recorded_at', { ascending: false }).limit(500),
       ])
 
       if (!active) return
-      const firstError = profileResult.error ?? measurementsResult.error ?? stepsResult.error
+      const firstError = profileResult.error ?? measurementsResult.error ?? stepsResult.error ?? analysisResult.error
       if (firstError) {
         console.error('Unable to load dashboard data:', firstError)
         setError('Your health data could not be loaded. Please try again.')
@@ -188,6 +193,7 @@ export function DashboardPage() {
         const profile = profileResult.data as { display_name: string | null } | null
         setDisplayName(profile?.display_name ?? '')
         setMeasurements(measurementsResult.data ?? [])
+        setRecentAnalysisMeasurements(analysisResult.data ?? [])
         setLatestSteps(stepsResult.data)
       }
       setLoading(false)
@@ -218,28 +224,49 @@ export function DashboardPage() {
   const latestMeasurement = measurements[0]
   const todayAttention = useMemo(() => {
     const now = new Date()
-    const latestToday = measurements.find((measurement) => {
+    const todayMeasurements = recentAnalysisMeasurements.filter((measurement) => {
       const recordedAt = new Date(measurement.recorded_at)
       return recordedAt.getFullYear() === now.getFullYear()
         && recordedAt.getMonth() === now.getMonth()
         && recordedAt.getDate() === now.getDate()
     })
 
+    const latestToday = todayMeasurements[0]
     if (!latestToday) return null
 
-    const latestTime = Date.parse(latestToday.recorded_at)
-    const history = measurements.filter(
-      (measurement) => Date.parse(measurement.recorded_at) <= latestTime,
+    // Measurements often arrive as separate rows (for example, one for vitals
+    // and another for steps). Build today's snapshot from each metric's latest
+    // non-null value so the alert agrees with the dashboard metric cards.
+    const currentSnapshot: Measurement = {
+      ...latestToday,
+      heart_rate_bpm: todayMeasurements.find((measurement) => measurement.heart_rate_bpm !== null)?.heart_rate_bpm ?? null,
+      spo2_pct: todayMeasurements.find((measurement) => measurement.spo2_pct !== null)?.spo2_pct ?? null,
+      systolic_mmhg: todayMeasurements.find((measurement) => measurement.systolic_mmhg !== null)?.systolic_mmhg ?? null,
+      diastolic_mmhg: todayMeasurements.find((measurement) => measurement.diastolic_mmhg !== null)?.diastolic_mmhg ?? null,
+      temperature_c: todayMeasurements.find((measurement) => measurement.temperature_c !== null)?.temperature_c ?? null,
+      steps: null,
+      sleep_minutes: todayMeasurements.find((measurement) => measurement.sleep_minutes !== null)?.sleep_minutes ?? null,
+    }
+    const earlierDays = recentAnalysisMeasurements.filter((measurement) => {
+      const recordedAt = new Date(measurement.recorded_at)
+      return recordedAt.getFullYear() !== now.getFullYear()
+        || recordedAt.getMonth() !== now.getMonth()
+        || recordedAt.getDate() !== now.getDate()
+    })
+    const analysis = analyzeHealthHistory([currentSnapshot, ...earlierDays] as any[])
+    const alertableMetrics = new Set(['heartRate', 'temperature', 'spo2', 'sleepMinutes'])
+    const metrics = analysis.metrics.filter(
+      (metric) => alertableMetrics.has(metric.metric) && metric.status !== 'STABLE',
     )
-    const analysis = analyzeHealthHistory(history as any[])
-    const metrics = analysis.metrics.filter((metric) => metric.status !== 'STABLE')
     if (metrics.length === 0) return null
 
+    // Steps and blood pressure are not part of this dashboard alert. Severity
+    // comes only from the requested vital and sleep-pattern signals.
     const status: HealthStatus = metrics.some((metric) => metric.status === 'PRIORITY')
       ? 'PRIORITY'
       : 'MONITOR'
     return { metrics, status }
-  }, [measurements])
+  }, [recentAnalysisMeasurements, latestSteps])
 
   return (
     <div className="space-y-6">
