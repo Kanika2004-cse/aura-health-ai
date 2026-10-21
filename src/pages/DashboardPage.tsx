@@ -19,6 +19,7 @@ import { displayTemperature, getMeasurementSystem } from '../utils/measurementUn
 import { HealthTrendsChart } from '../components/HealthTrendsChart'
 import { synchronizeHealthData, isNativeHealthSyncAvailable } from '../services/wearableSync';
 import { NotificationDrawer } from '../components/NotificationDrawer.tsx'
+import { ActiveAlertBanner } from '../components/ActiveAlertBanner'
 import { analyzeHealthHistory, type HealthStatus } from '../utils/healthAnalysis'
 import { ShieldAlert } from 'lucide-react'
 
@@ -113,6 +114,8 @@ const attentionMetricLabels: Record<string, string> = {
   steps: 'Steps',
   sleepMinutes: 'Sleep duration',
 }
+
+const sleepAlertDeviationThresholdPercent = 20
 
 function attentionClasses(status: HealthStatus) {
   return status === 'PRIORITY'
@@ -256,7 +259,11 @@ export function DashboardPage() {
     const analysis = analyzeHealthHistory([currentSnapshot, ...earlierDays] as any[])
     const alertableMetrics = new Set(['heartRate', 'temperature', 'spo2', 'sleepMinutes'])
     const metrics = analysis.metrics.filter(
-      (metric) => alertableMetrics.has(metric.metric) && metric.status !== 'STABLE',
+      (metric) => alertableMetrics.has(metric.metric)
+        && metric.status !== 'STABLE'
+        && (metric.metric !== 'sleepMinutes'
+          || (metric.deviationPercent !== null
+            && Math.abs(metric.deviationPercent) >= sleepAlertDeviationThresholdPercent)),
     )
     if (metrics.length === 0) return null
 
@@ -270,6 +277,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <ActiveAlertBanner />
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <AuraMark className="size-10" />
