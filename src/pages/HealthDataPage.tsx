@@ -50,6 +50,16 @@ type RecentMeasurement = {
   notes: string | null
 }
 
+const metricLabels: Record<string, string> = {
+  heartRate: 'Heart rate',
+  spo2: 'SpO₂',
+  systolic: 'Systolic blood pressure',
+  diastolic: 'Diastolic blood pressure',
+  temperature: 'Temperature',
+  steps: 'Steps',
+  sleepMinutes: 'Sleep duration',
+}
+
 const initialForm: FormState = {
   recordedAt: '',
   heartRate: '',
@@ -94,6 +104,27 @@ export function HealthDataPage() {
   const [saved, setSaved] = useState(false)
   const savedToastTimer = useRef<number | null>(null)
   const [error, setError] = useState('')
+
+  const todayAttention = (() => {
+    const today = new Date()
+    const todayMeasurements = recentMeasurements.filter((measurement) => {
+      const date = new Date(measurement.recorded_at)
+      return date.getFullYear() === today.getFullYear()
+        && date.getMonth() === today.getMonth()
+        && date.getDate() === today.getDate()
+    })
+
+    if (todayMeasurements.length === 0) return []
+
+    const latestToday = todayMeasurements[0]
+    const latestTime = Date.parse(latestToday.recorded_at)
+    const analysisHistory = recentMeasurements.filter(
+      (measurement) => Date.parse(measurement.recorded_at) <= latestTime,
+    )
+    const analysis = analyzeHealthHistory(analysisHistory as any[])
+
+    return analysis.metrics.filter((metric) => metric.status !== 'STABLE')
+  })()
 
   // Allergies state
   const [allergies, setAllergies] = useState('')
@@ -867,6 +898,34 @@ export function HealthDataPage() {
       </form>
 
       <div className="mt-8">
+        {todayAttention.length > 0 && (
+          <div
+            role="status"
+            className="mb-4 rounded-2xl border border-amber-300/35 bg-amber-300/10 p-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-300/15 text-amber-200">
+                <ShieldAlert className="size-5" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-amber-100">Today’s readings may need attention</h3>
+                <p className="mt-1 text-sm text-amber-100/80">
+                  These readings differ from your recent usual pattern. Review them and contact a healthcare professional if you feel unwell.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {todayAttention.map((metric) => (
+                    <li key={metric.metric} className="text-sm text-snow">
+                      <span className="font-semibold">{metricLabels[metric.metric] ?? metric.metric}</span>
+                      {metric.current !== null && metric.baseline !== null && (
+                        <span className="text-amber-100/80"> — {metric.current} vs usual {metric.baseline.toFixed(1)}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
         <Card>
           <div className="mb-5 flex items-start gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-pulse/10 text-pulse">
