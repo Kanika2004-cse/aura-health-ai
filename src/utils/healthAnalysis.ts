@@ -581,64 +581,124 @@ export function evaluateClinicalTrends10Day(
   const sorted = sortMeasurements(measurements)
   const tenDaysAgo = Date.now() - 10 * 24 * 60 * 60 * 1000
   const windowReadings = sorted.filter(
-    (m) => new Date(m.recorded_at).getTime() >= tenDaysAgo
+    (m) => {
+      const time = new Date(m.recorded_at).getTime()
+      return Number.isFinite(time) && time >= tenDaysAgo && time <= Date.now()
+    }
   )
 
-  if (windowReadings.length < 5) {
+  const bloodPressureReadings = windowReadings.filter(
+    (measurement) => measurement.systolic_mmhg !== null || measurement.diastolic_mmhg !== null,
+  )
+  const readingDays = new Set(bloodPressureReadings.map((measurement) => {
+    const date = new Date(measurement.recorded_at)
+    return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+  }))
+
+  if (bloodPressureReadings.length < 2 || readingDays.size < 2) {
     return {
       status: 'learning',
-      title: `Baseline Learning (${windowReadings.length}/5 minimum)`,
-      message: 'Keep logging your daily readings. Aura requires at least 5 entries across a 10-day window to evaluate sustained patterns.'
+      title: 'Building a blood pressure pattern',
+      message: 'Add blood pressure readings on at least two different days in the last 10 days. A single high reading is not enough to identify a pattern.'
     }
   }
 
-  const systolicValues = windowReadings
+  const systolicValues = bloodPressureReadings
     .map((m) => m.systolic_mmhg)
     .filter((v): v is number => v !== null)
+  const diastolicValues = bloodPressureReadings
+    .map((measurement) => measurement.diastolic_mmhg)
+    .filter((value): value is number => value !== null)
+  const average = (values: number[]) => values.length
+    ? values.reduce((sum, value) => sum + value, 0) / values.length
+    : null
+  const averageSystolic = average(systolicValues)
+  const averageDiastolic = average(diastolicValues)
+  const averageLabel = `${averageSystolic === null ? '—' : Math.round(averageSystolic)}/${averageDiastolic === null ? '—' : Math.round(averageDiastolic)} mmHg`
 
-  if (systolicValues.length === 0) {
+  const activityNearReading = bloodPressureReadings.some((measurement) => {
+    const measurementTime = Date.parse(measurement.recorded_at)
+    return activities.some((activity) => {
+      const activityTime = Date.parse(activity.occurred_at)
+      const type = activity.activity_type?.toLowerCase() ?? ''
+      const isIntense = type.includes('exercise') || type.includes('cycling') || type.includes('high')
+      return isIntense && Number.isFinite(activityTime)
+        && Math.abs(activityTime - measurementTime) <= 30 * 60 * 1000
+    })
+  })
+  const activityNote = activityNearReading
+    ? 'At least one reading was logged near intense activity. Repeat readings while rested and share the record with a healthcare professional.'
+    : ''
+  const clinicalReviewNote = 'These are screening ranges, not a diagnosis. A healthcare professional must confirm hypertension. Stress or anxiety can affect blood pressure, but these readings cannot determine the cause or diagnose anxiety.'
+
+  const stageTwo = (averageSystolic !== null && averageSystolic >= 140)
+    || (averageDiastolic !== null && averageDiastolic >= 90)
+  const stageOne = (averageSystolic !== null && averageSystolic >= 130)
+    || (averageDiastolic !== null && averageDiastolic >= 80)
+
+  if (stageTwo) {
     return {
-      status: 'stable',
-      title: 'Stable Baseline',
-      message: 'No blood pressure readings recorded in your 10-day window.'
+      status: 'hypertension_stage_2',
+      title: 'Repeated readings in the Stage 2 reference range',
+      message: `Your average blood pressure across ${readingDays.size} different days is ${averageLabel}, within the Stage 2 hypertension reference range. Please arrange a prompt review with a healthcare professional. ${activityNote} ${clinicalReviewNote}`.trim(),
     }
   }
 
-  const avgSystolic = systolicValues.reduce((a, b) => a + b, 0) / systolicValues.length
-
-  const recentIntenseActivity = activities.find((a) => {
-    const time = new Date(a.occurred_at).getTime()
-    const type = a.activity_type?.toLowerCase() || ''
-    return time >= tenDaysAgo && (type.includes('exercise') || type.includes('cycling') || type.includes('high'))
-  })
-
-  if (avgSystolic >= 130 && avgSystolic <= 139) {
-    if (recentIntenseActivity) {
-      return {
-        status: 'elevated_activity',
-        title: 'Elevated Readings (Activity Linked)',
-        message: `Your 10-day average systolic pressure is ${Math.round(avgSystolic)} mmHg (Stage 1 range), but physical activity (${recentIntenseActivity.activity_type}) was logged nearby. This elevation may be exercise-induced.`
-      }
-    } else {
-      return {
-        status: 'hypertension_stage_1',
-        title: 'Sustained Stage 1 Hypertension Pattern',
-        message: `Over your 10-day monitoring window, your average systolic pressure has remained elevated at ${Math.round(avgSystolic)} mmHg at rest (no intense physical activity logged). We recommend consulting your physician.`
-      }
-    }
-  } else if (avgSystolic >= 140) {
+  if (stageOne) {
     return {
-      status: 'hypertension_stage_2',
-      title: 'Sustained Cardiovascular Strain Detected',
-      message: `Clinical Alert: Your 10-day average systolic pressure is averaging ${Math.round(avgSystolic)} mmHg. Sustained patterns at rest indicate elevated cardiovascular strain. Please schedule a doctor consultation.`
+      status: 'hypertension_stage_1',
+      title: 'Repeated readings in the Stage 1 reference range',
+      message: `Your average blood pressure across ${readingDays.size} different days is ${averageLabel}, within the Stage 1 hypertension reference range. Please discuss these readings with a healthcare professional. ${activityNote} ${clinicalReviewNote}`.trim(),
     }
   }
 
   return {
     status: 'stable',
-    title: 'Stable 10-Day Baselines',
-    message: 'Your 10-day health telemetry remains within optimal clinical baselines with no sustained anomalies detected.'
+    title: 'No repeated high blood pressure pattern detected',
+    message: `Your average blood pressure across ${readingDays.size} different days is ${averageLabel}, below the Stage 1 reference range. This screening result does not rule out health concerns; discuss symptoms or concerns with a healthcare professional.`,
   }
+}
+
+// Preserve the existing shared health summary behavior on Dashboard and Health Data.
+// The stricter, clinician-facing grading above is used directly by Insights only.
+function evaluateSharedClinicalTrends(
+  measurements: MeasurementForAnalysis[],
+  activities: ActivityContextForAnalysis[] = []
+): ClinicalEvaluationResult {
+  if (!measurements || measurements.length === 0) {
+    return { status: 'learning', title: 'Baseline Learning (0/5)', message: 'Aura is collecting your initial health data to build a 10-day personal baseline.' }
+  }
+
+  const sorted = sortMeasurements(measurements)
+  const tenDaysAgo = Date.now() - 10 * 24 * 60 * 60 * 1000
+  const windowReadings = sorted.filter((measurement) => new Date(measurement.recorded_at).getTime() >= tenDaysAgo)
+
+  if (windowReadings.length < 5) {
+    return { status: 'learning', title: `Baseline Learning (${windowReadings.length}/5 minimum)`, message: 'Keep logging your daily readings. Aura requires at least 5 entries across a 10-day window to evaluate sustained patterns.' }
+  }
+
+  const systolicValues = windowReadings.map((measurement) => measurement.systolic_mmhg).filter((value): value is number => value !== null)
+  if (systolicValues.length === 0) {
+    return { status: 'stable', title: 'Stable Baseline', message: 'No blood pressure readings recorded in your 10-day window.' }
+  }
+
+  const averageSystolic = systolicValues.reduce((sum, value) => sum + value, 0) / systolicValues.length
+  const recentIntenseActivity = activities.find((activity) => {
+    const time = new Date(activity.occurred_at).getTime()
+    const type = activity.activity_type?.toLowerCase() || ''
+    return time >= tenDaysAgo && (type.includes('exercise') || type.includes('cycling') || type.includes('high'))
+  })
+
+  if (averageSystolic >= 130 && averageSystolic <= 139) {
+    if (recentIntenseActivity) {
+      return { status: 'elevated_activity', title: 'Elevated Readings (Activity Linked)', message: `Your 10-day average systolic pressure is ${Math.round(averageSystolic)} mmHg (Stage 1 range), but physical activity (${recentIntenseActivity.activity_type}) was logged nearby. This elevation may be exercise-induced.` }
+    }
+    return { status: 'hypertension_stage_1', title: 'Sustained Stage 1 Hypertension Pattern', message: `Over your 10-day monitoring window, your average systolic pressure has remained elevated at ${Math.round(averageSystolic)} mmHg at rest (no intense physical activity logged). We recommend consulting your physician.` }
+  }
+  if (averageSystolic >= 140) {
+    return { status: 'hypertension_stage_2', title: 'Sustained Cardiovascular Strain Detected', message: `Clinical Alert: Your 10-day average systolic pressure is averaging ${Math.round(averageSystolic)} mmHg. Sustained patterns at rest indicate elevated cardiovascular strain. Please schedule a doctor consultation.` }
+  }
+  return { status: 'stable', title: 'Stable 10-Day Baselines', message: 'Your 10-day health telemetry remains within optimal clinical baselines with no sustained anomalies detected.' }
 }
 
 export function analyzeHealthHistory(
@@ -685,7 +745,7 @@ export function analyzeHealthHistory(
   const status =
     combineDecisionStatuses(metrics)
 
-  const clinicalEvaluation = evaluateClinicalTrends10Day(sorted, activities)
+  const clinicalEvaluation = evaluateSharedClinicalTrends(sorted, activities)
 
   const earliestValidMeasurement =
     [...sorted]

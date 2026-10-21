@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   TrendingUp,
+  HeartPulse,
 } from 'lucide-react'
 
 import { Card } from '../components/ui/Card'
@@ -16,6 +17,7 @@ export function InsightsPage() {
   const { user } = useAuth()
   const [measurements, setMeasurements] = useState<MeasurementForAnalysis[]>([])
   const [activities, setActivities] = useState<ActivityContextForAnalysis[]>([])
+  const [symptoms, setSymptoms] = useState<Array<{ occurred_at: string; name: string; severity: number | null; notes: string | null }>>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -51,6 +53,19 @@ export function InsightsPage() {
           .limit(50)
 
         if (actData) setActivities(actData as ActivityContextForAnalysis[])
+
+        const { data: symptomData, error: symptomError } = await (supabase.from('symptoms' as any) as any)
+          .select('occurred_at, name, severity, notes')
+          .eq('user_id', user.id)
+          .order('occurred_at', { ascending: false })
+          .limit(50)
+
+        if (symptomError) {
+          console.warn('Symptom history is unavailable to insights:', symptomError.message)
+          setSymptoms([])
+        } else {
+          setSymptoms((symptomData ?? []) as Array<{ occurred_at: string; name: string; severity: number | null; notes: string | null }>)
+        }
       } catch (err) {
         console.error('Error loading data for insights:', err)
       } finally {
@@ -62,6 +77,14 @@ export function InsightsPage() {
   }, [user])
 
   const clinicalEvaluation = evaluateClinicalTrends10Day(measurements, activities)
+  const stageTwo = clinicalEvaluation.status === 'hypertension_stage_2'
+  const stageOne = clinicalEvaluation.status === 'hypertension_stage_1'
+  const recentCutoff = Date.now() - 10 * 24 * 60 * 60 * 1000
+  const heartbeatSymptoms = symptoms.filter((symptom) => {
+    const reportedAt = Date.parse(symptom.occurred_at)
+    return Number.isFinite(reportedAt) && reportedAt >= recentCutoff
+      && /palpitation|irregular[\s-]*heart(?:beat| rhythm)|heart[\s-]*flutter/i.test(`${symptom.name} ${symptom.notes ?? ''}`)
+  })
 
   return (
     <>
@@ -73,21 +96,25 @@ export function InsightsPage() {
       <div className="space-y-6">
         {/* 10-Day Sustained Clinical Pattern Card */}
         <Card className={`p-6 border ${
-          clinicalEvaluation.status.includes('hypertension') || clinicalEvaluation.status.includes('strain')
-            ? 'border-amber-400/40 bg-amber-400/5'
-            : 'border-line bg-ink'
+          stageTwo
+            ? 'border-red-400/40 bg-red-400/5'
+            : stageOne
+              ? 'border-amber-400/40 bg-amber-400/5'
+              : 'border-line bg-ink'
         }`}>
           <div className="flex items-center gap-3 mb-4">
             <div className={`flex size-11 items-center justify-center rounded-2xl font-bold ${
-              clinicalEvaluation.status.includes('hypertension') || clinicalEvaluation.status.includes('strain')
-                ? 'bg-amber-400/20 text-amber-300'
-                : 'bg-pulse/10 text-pulse'
+              stageTwo
+                ? 'bg-red-400/20 text-red-300'
+                : stageOne
+                  ? 'bg-amber-400/20 text-amber-300'
+                  : 'bg-pulse/10 text-pulse'
             }`}>
-              {clinicalEvaluation.status.includes('hypertension') ? <AlertTriangle className="size-5" /> : <TrendingUp className="size-5" />}
+              {stageTwo || stageOne ? <AlertTriangle className="size-5" /> : <TrendingUp className="size-5" />}
             </div>
             <div>
               <h2 className="font-display text-lg text-snow">{clinicalEvaluation.title}</h2>
-              <p className="text-xs text-haze">7-to-10 day rolling baseline intelligence engine</p>
+              <p className="text-xs text-haze">Recent blood pressure pattern · screening ranges, not a diagnosis</p>
             </div>
           </div>
 
@@ -98,6 +125,33 @@ export function InsightsPage() {
               {clinicalEvaluation.message}
             </p>
           )}
+        </Card>
+
+        <Card className={`p-5 border ${heartbeatSymptoms.length ? 'border-amber-400/35 bg-amber-400/5' : 'border-line bg-ink'}`}>
+          <div className="flex items-start gap-3">
+            <div className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${heartbeatSymptoms.length ? 'bg-amber-400/15 text-amber-200' : 'bg-pulse/10 text-pulse'}`}>
+              <HeartPulse className="size-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-base text-snow">
+                {heartbeatSymptoms.length ? 'Recent palpitations or irregular-heartbeat symptoms reported' : 'Heart-rhythm assessment'}
+              </h2>
+              {heartbeatSymptoms.length ? (
+                <>
+                  <p className="mt-1 text-sm leading-6 text-haze">
+                    You recorded {heartbeatSymptoms[0].name.toLowerCase()} on {new Date(heartbeatSymptoms[0].occurred_at).toLocaleString()}. Recurrent palpitations should be discussed with a healthcare professional; pulse-rate readings alone cannot confirm an arrhythmia.
+                  </p>
+                  <p className="mt-2 text-xs leading-5 text-haze">
+                    Seek urgent medical help if palpitations occur with chest pain, fainting, or severe shortness of breath.
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-sm leading-6 text-haze">
+                  Heart-rate numbers alone cannot detect an irregular rhythm. If you notice palpitations, record them under Health Data → Symptoms and discuss recurring episodes with a healthcare professional.
+                </p>
+              )}
+            </div>
+          </div>
         </Card>
 
         {/* Supporting Summary Cards */}
@@ -119,10 +173,10 @@ export function InsightsPage() {
               <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-400/10 text-emerald-300">
                 <CheckCircle2 className="size-4" />
               </div>
-              <h3 className="font-display text-sm text-snow">Differential Gating</h3>
+              <h3 className="font-display text-sm text-snow">How this pattern is graded</h3>
             </div>
             <p className="text-xs text-haze">
-              Active: Cross-references physical activity and exercise logs to filter out temporary stress spikes.
+              Blood pressure is averaged from readings on separate days and compared with reference ranges. Only a clinician can diagnose hypertension; stress or anxiety may affect readings, but this analysis cannot identify the cause or diagnose anxiety.
             </p>
           </Card>
         </div>
