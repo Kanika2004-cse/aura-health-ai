@@ -19,6 +19,8 @@ import { displayTemperature, getMeasurementSystem } from '../utils/measurementUn
 import { HealthTrendsChart } from '../components/HealthTrendsChart'
 import { synchronizeHealthData, isNativeHealthSyncAvailable } from '../services/wearableSync';
 import { NotificationDrawer } from '../components/NotificationDrawer.tsx'
+import { analyzeHealthHistory, type HealthStatus } from '../utils/healthAnalysis'
+import { ShieldAlert } from 'lucide-react'
 
 type Measurement = Database['public']['Tables']['health_measurements']['Row']
 type MetricDefinition = {
@@ -102,10 +104,39 @@ function toTimelineEvents(measurements: Measurement[]): TimelineEvent[] {
   })
 }
 
+const attentionMetricLabels: Record<string, string> = {
+  heartRate: 'Heart rate',
+  spo2: 'SpO₂',
+  systolic: 'Systolic blood pressure',
+  diastolic: 'Diastolic blood pressure',
+  temperature: 'Temperature',
+  steps: 'Steps',
+  sleepMinutes: 'Sleep duration',
+}
+
+function attentionClasses(status: HealthStatus) {
+  return status === 'PRIORITY'
+    ? 'border-red-400/30 bg-red-400/10 text-red-100'
+    : 'border-amber-400/30 bg-amber-400/10 text-amber-100'
+}
+
+function attentionMetricValue(metric: string, value: number) {
+  if (metric === 'temperature') {
+    return `${displayTemperature(value).toFixed(1)}°${getMeasurementSystem() === 'imperial' ? 'F' : 'C'}`
+  }
+  if (metric === 'spo2') return `${value}%`
+  if (metric === 'heartRate') return `${value} BPM`
+  if (metric === 'systolic' || metric === 'diastolic') return `${value} mmHg`
+  if (metric === 'steps') return `${value.toLocaleString()} steps`
+  if (metric === 'sleepMinutes') return `${value} min`
+  return String(value)
+}
+
 export function DashboardPage() {
   const { user } = useAuth()
   const [displayName, setDisplayName] = useState('')
   const [measurements, setMeasurements] = useState<Measurement[]>([])
+  const [latestSteps, setLatestSteps] = useState<Pick<Measurement, 'steps' | 'recorded_at'> | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
@@ -115,6 +146,7 @@ export function DashboardPage() {
     async function loadDashboard() {
       if (!user) {
         setMeasurements([])
+        setLatestSteps(null)
         setDisplayName('')
         setLoading(false)
         return
@@ -139,14 +171,16 @@ export function DashboardPage() {
         }
       }
 
-      const [profileResult, measurementsResult] = await Promise.all([
+      const [profileResult, measurementsResult, stepsResult] = await Promise.all([
         supabase.from('health_profiles').select('display_name').eq('user_id', user.id).maybeSingle(),
         supabase.from('health_measurements').select('*').eq('user_id', user.id)
           .order('recorded_at', { ascending: false }).limit(100),
+        supabase.from('health_measurements').select('steps, recorded_at').eq('user_id', user.id)
+          .not('steps', 'is', null).order('recorded_at', { ascending: false }).limit(1).maybeSingle(),
       ])
 
       if (!active) return
-      const firstError = profileResult.error ?? measurementsResult.error
+      const firstError = profileResult.error ?? measurementsResult.error ?? stepsResult.error
       if (firstError) {
         console.error('Unable to load dashboard data:', firstError)
         setError('Your health data could not be loaded. Please try again.')
@@ -154,6 +188,7 @@ export function DashboardPage() {
         const profile = profileResult.data as { display_name: string | null } | null
         setDisplayName(profile?.display_name ?? '')
         setMeasurements(measurementsResult.data ?? [])
+        setLatestSteps(stepsResult.data)
       }
       setLoading(false)
     }
@@ -162,10 +197,49 @@ export function DashboardPage() {
     return () => { active = false }
   }, [user])
 
-  const metrics = useMemo(() => buildMetrics(measurements), [measurements])
+  const metrics = useMemo(() => {
+    const cards = buildMetrics(measurements)
+    if (latestSteps?.steps === null || latestSteps?.steps === undefined) return cards
+
+    const stepsCard: MetricCardData = {
+      key: 'steps',
+      label: 'Steps',
+      value: Number(latestSteps.steps).toLocaleString(),
+      unit: 'steps',
+      hint: formatDate(latestSteps.recorded_at),
+      trend: 'Latest steps reading saved to your account',
+    }
+    const existingIndex = cards.findIndex((card) => card.key === 'steps')
+    if (existingIndex < 0) return [...cards, stepsCard]
+    return cards.map((card, index) => index === existingIndex ? stepsCard : card)
+  }, [measurements, latestSteps])
   const events = useMemo(() => toTimelineEvents(measurements), [measurements])
   const insights = useMemo(() => buildHealthInsights(measurements), [measurements])
   const latestMeasurement = measurements[0]
+  const todayAttention = useMemo(() => {
+    const now = new Date()
+    const latestToday = measurements.find((measurement) => {
+      const recordedAt = new Date(measurement.recorded_at)
+      return recordedAt.getFullYear() === now.getFullYear()
+        && recordedAt.getMonth() === now.getMonth()
+        && recordedAt.getDate() === now.getDate()
+    })
+
+    if (!latestToday) return null
+
+    const latestTime = Date.parse(latestToday.recorded_at)
+    const history = measurements.filter(
+      (measurement) => Date.parse(measurement.recorded_at) <= latestTime,
+    )
+    const analysis = analyzeHealthHistory(history as any[])
+    const metrics = analysis.metrics.filter((metric) => metric.status !== 'STABLE')
+    if (metrics.length === 0) return null
+
+    const status: HealthStatus = metrics.some((metric) => metric.status === 'PRIORITY')
+      ? 'PRIORITY'
+      : 'MONITOR'
+    return { metrics, status }
+  }, [measurements])
 
   return (
     <div className="space-y-6">
@@ -190,6 +264,33 @@ export function DashboardPage() {
         <Card><p className="py-8 text-center text-sm text-haze">Loading your health data...</p></Card>
       ) : (
         <>
+          {todayAttention && (
+            <div role="status" className={`rounded-2xl border p-4 ${attentionClasses(todayAttention.status)}`}>
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-current/10">
+                  <ShieldAlert className="size-5" />
+                </div>
+                <div>
+                  <h2 className="font-semibold">
+                    {todayAttention.status === 'PRIORITY' ? 'Priority: today’s readings need attention' : 'Monitor: today’s readings are outside your usual pattern'}
+                  </h2>
+                  <p className="mt-1 text-sm opacity-80">
+                    Compared with your recent personal pattern. Review these readings and seek medical advice if you feel unwell.
+                  </p>
+                  <ul className="mt-3 space-y-1">
+                    {todayAttention.metrics.map((metric) => (
+                      <li key={metric.metric} className="text-sm">
+                        <span className="font-semibold">{attentionMetricLabels[metric.metric] ?? metric.metric}</span>
+                        {metric.current !== null && metric.baseline !== null && (
+                          <span className="opacity-85"> — {attentionMetricValue(metric.metric, metric.current)} (usual {attentionMetricValue(metric.metric, metric.baseline)})</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
           <HeroStatus latestMeasurement={latestMeasurement ?? null} />
           {metrics.length > 0 ? (
             <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
