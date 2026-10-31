@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   TrendingUp,
   HeartPulse,
+  RefreshCw,
 } from 'lucide-react'
 
 import { Card } from '../components/ui/Card'
@@ -19,6 +20,8 @@ export function InsightsPage() {
   const [activities, setActivities] = useState<ActivityContextForAnalysis[]>([])
   const [symptoms, setSymptoms] = useState<Array<{ occurred_at: string; name: string; severity: number | null; notes: string | null }>>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
     async function loadData() {
@@ -34,16 +37,28 @@ export function InsightsPage() {
       }
 
       setLoading(true)
+      setLoadError(null)
       try {
-        // Fetch recent measurements
-        const { data: measData } = await supabase
+        // Only request the fields used by the blood-pressure insight. This keeps
+        // unrelated optional columns from preventing the web view from loading.
+        const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString()
+        const { data: measData, error: measurementError } = await supabase
           .from('health_measurements')
-          .select('id, recorded_at, systolic_mmhg, diastolic_mmhg, heart_rate_bpm, spo2_pct, temperature_c, steps, sleep_minutes')
+          .select('id, recorded_at, systolic_mmhg, diastolic_mmhg')
           .eq('user_id', user.id)
+          .gte('recorded_at', tenDaysAgo)
           .order('recorded_at', { ascending: false })
-          .limit(50)
+          .limit(500)
 
-        if (measData) setMeasurements(measData as MeasurementForAnalysis[])
+        if (measurementError) throw measurementError
+        setMeasurements((measData ?? []).map((reading) => ({
+          ...reading,
+          heart_rate_bpm: null,
+          spo2_pct: null,
+          temperature_c: null,
+          steps: null,
+          sleep_minutes: null,
+        })) as MeasurementForAnalysis[])
 
         // Fetch recent activities
         const { data: actData } = await (supabase.from('activity_context' as any) as any)
@@ -68,13 +83,14 @@ export function InsightsPage() {
         }
       } catch (err) {
         console.error('Error loading data for insights:', err)
+        setLoadError('We could not load your latest readings. Check your connection and try refreshing this page.')
       } finally {
         setLoading(false)
       }
     }
 
     void loadData()
-  }, [user])
+  }, [user, refreshKey])
 
   const clinicalEvaluation = evaluateClinicalTrends10Day(measurements, activities)
   const stageTwo = clinicalEvaluation.status === 'hypertension_stage_2'
@@ -94,6 +110,26 @@ export function InsightsPage() {
       />
 
       <div className="space-y-6">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setRefreshKey((key) => key + 1)}
+            disabled={loading}
+            className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line bg-ink px-3 py-2 text-sm text-snow transition hover:bg-raised disabled:cursor-wait disabled:opacity-60"
+          >
+            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
+            {loading ? 'Refreshing…' : 'Refresh readings'}
+          </button>
+        </div>
+
+        {loadError && (
+          <div role="alert">
+            <Card className="border border-red-400/40 bg-red-400/5 p-4 text-sm text-red-200">
+              {loadError}
+            </Card>
+          </div>
+        )}
+
         {/* 10-Day Sustained Clinical Pattern Card */}
         <Card className={`p-6 border ${
           stageTwo

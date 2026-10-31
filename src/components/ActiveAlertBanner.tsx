@@ -119,15 +119,15 @@ export function ActiveAlertBanner() {
 
   return (
     <section role="alert" className="my-2 space-y-2 rounded-2xl border border-red-500/40 bg-red-950/80 p-4 text-red-200 shadow-xl backdrop-blur-md">
-      <div className="flex items-start justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-sm font-bold">
+      <div className="flex flex-wrap items-start gap-3">
+        <h2 className="flex min-w-0 flex-1 items-start gap-2 text-sm font-bold leading-5 [overflow-wrap:anywhere]">
           <span aria-hidden="true">🚨</span>
-          Clinical Decision Support: Attention Required
+          <span>Clinical Decision Support: Attention Required</span>
         </h2>
         <button
           type="button"
           onClick={dismissAlert}
-          className="shrink-0 rounded-lg bg-red-900/60 px-3 py-1.5 text-sm text-red-100 transition hover:bg-red-800"
+          className="relative z-10 ml-auto shrink-0 whitespace-nowrap rounded-lg bg-red-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-200"
           aria-label="Dismiss health alert"
         >
           Dismiss
