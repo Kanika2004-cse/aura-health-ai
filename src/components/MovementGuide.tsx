@@ -80,21 +80,27 @@ export function MovementGuide({ patternStatus, movementHoldReason = null }: { pa
   const selected = movements.find((movement) => movement.id === selectedId) ?? null
   const hasRepeatedHighPattern = patternStatus === 'hypertension_stage_1' || patternStatus === 'hypertension_stage_2'
 
-  if (!hasRepeatedHighPattern) return null
-
   return (
     <Card className="border border-pulse/25 bg-pulse/[0.035] p-6">
       <div className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-pulse/10 text-pulse"><Heart className="size-5" /></span>
         <div>
-          <h2 className="font-display text-lg text-snow">Gentle movement ideas</h2>
-          <p className="mt-1 text-sm leading-6 text-haze">Regular physical activity can support blood-pressure and stress management over time. It will not treat a high reading right now, and it cannot replace care from a health professional.</p>
+          <h2 className="font-display text-lg text-snow">Your movement guide</h2>
+          <p className="mt-1 text-sm leading-6 text-haze">Choose a gentle walk or a seated Pilates-inspired routine and follow the steps at your own pace. Regular movement may support general wellbeing over time; this guide does not treat a health condition.</p>
         </div>
       </div>
 
-      <div className="mt-4 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 text-sm leading-6 text-amber-100/90">
-        Because your recent readings are repeatedly high, discuss them with a healthcare professional before starting a new exercise routine, especially if you have a heart condition or activity restrictions. Keep the effort easy, breathe continuously, and stop if you feel chest discomfort, dizziness, unusual breathlessness, or unwell. Heart rate normally rises during movement; exercise is not a way to bring a high reading down right now.
-      </div>
+      {hasRepeatedHighPattern ? (
+        <div className="mt-4 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 text-sm leading-6 text-amber-100/90">
+          Aura found repeated blood-pressure readings in a high reference range. This is not a diagnosis. Discuss the readings with a healthcare professional before starting a new exercise routine, especially if you have a heart condition or activity restrictions. Movement will not treat a high reading right now; heart rate normally rises during exercise.
+        </div>
+      ) : (
+        <div className="mt-4 rounded-xl border border-line bg-ink/60 p-4 text-sm leading-6 text-haze">
+          Start gently and choose movements that feel comfortable. If you have a health condition, are pregnant, or have been told to limit activity, ask a healthcare professional what is appropriate for you.
+        </div>
+      )}
+
+      <p className="mt-3 text-xs leading-5 text-haze">For any routine: breathe continuously, keep the effort comfortable, and stop if you feel chest discomfort, dizziness, unusual breathlessness, or unwell.</p>
 
       {movementHoldReason ? (
         <div className="mt-4 rounded-xl border border-red-300/20 bg-red-300/5 p-4 text-sm leading-6 text-red-100/90">
