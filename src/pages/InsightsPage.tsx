@@ -12,7 +12,7 @@ import { Card } from '../components/ui/Card'
 import { PageHeader } from '../components/ui/PageHeader'
 import { useAuth } from '../context/AuthContext'
 import { getSupabaseClient } from '../lib/supabase'
-import { evaluateClinicalTrends10Day, type MeasurementForAnalysis, type ActivityContextForAnalysis } from '../utils/healthAnalysis'
+import { evaluateClinicalTrends10Day, selectLatestTenDayMonitoringWindow, type MeasurementForAnalysis, type ActivityContextForAnalysis } from '../utils/healthAnalysis'
 
 export function InsightsPage() {
   const { user } = useAuth()
@@ -26,12 +26,16 @@ export function InsightsPage() {
   useEffect(() => {
     async function loadData() {
       if (!user) {
+        setMeasurements([])
+        setLoadError('Sign in to view readings saved to your Aura account.')
         setLoading(false)
         return
       }
 
       const supabase = getSupabaseClient()
       if (!supabase) {
+        setMeasurements([])
+        setLoadError('The health-data connection is unavailable. Try again when you are connected to your account.')
         setLoading(false)
         return
       }
@@ -41,14 +45,12 @@ export function InsightsPage() {
       try {
         // Only request the fields used by the blood-pressure insight. This keeps
         // unrelated optional columns from preventing the web view from loading.
-        const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString()
         const { data: measData, error: measurementError } = await supabase
           .from('health_measurements')
           .select('id, recorded_at, systolic_mmhg, diastolic_mmhg')
           .eq('user_id', user.id)
-          .gte('recorded_at', tenDaysAgo)
           .order('recorded_at', { ascending: false })
-          .limit(500)
+          .limit(1000)
 
         if (measurementError) throw measurementError
         setMeasurements((measData ?? []).map((reading) => ({
@@ -93,6 +95,7 @@ export function InsightsPage() {
   }, [user, refreshKey])
 
   const clinicalEvaluation = evaluateClinicalTrends10Day(measurements, activities)
+  const monitoringWindow = selectLatestTenDayMonitoringWindow(measurements)
   const stageTwo = clinicalEvaluation.status === 'hypertension_stage_2'
   const stageOne = clinicalEvaluation.status === 'hypertension_stage_1'
   const recentCutoff = Date.now() - 10 * 24 * 60 * 60 * 1000
@@ -197,10 +200,12 @@ export function InsightsPage() {
               <div className="flex size-9 items-center justify-center rounded-xl bg-pulse/10 text-pulse">
                 <Calendar className="size-4" />
               </div>
-              <h3 className="font-display text-sm text-snow">Monitoring Window</h3>
+              <h3 className="font-display text-sm text-snow">Latest Monitoring Window</h3>
             </div>
             <p className="text-xs text-haze">
-              Active tracking window: Last 10 days ({measurements.length} total readings recorded).
+              {monitoringWindow.endsAt
+                ? `Latest saved 10-day blood-pressure window ends ${new Date(monitoringWindow.endsAt).toLocaleDateString()} (${monitoringWindow.measurements.length} readings). It stays visible until newer readings move the window forward.`
+                : 'No blood-pressure readings were loaded for this account. Add or sync readings in Health Data, then refresh.'}
             </p>
           </Card>
 

@@ -132,6 +132,43 @@ function sortMeasurements(
   )
 }
 
+export type TenDayMonitoringWindow = {
+  measurements: MeasurementForAnalysis[]
+  startsAt: string | null
+  endsAt: string | null
+}
+
+/**
+ * Keeps the most recent available ten-day blood-pressure sample visible even
+ * when it was collected more than ten days ago. Newer BP readings move the
+ * window forward; missing days do not erase the previous saved period.
+ */
+export function selectLatestTenDayMonitoringWindow(
+  measurements: MeasurementForAnalysis[],
+): TenDayMonitoringWindow {
+  const bloodPressureRows = sortMeasurements(measurements).filter((measurement) => {
+    const recordedAt = Date.parse(measurement.recorded_at)
+    return Number.isFinite(recordedAt)
+      && recordedAt <= Date.now()
+      && (measurement.systolic_mmhg !== null || measurement.diastolic_mmhg !== null)
+  })
+  const latest = bloodPressureRows[0]
+  if (!latest) return { measurements: [], startsAt: null, endsAt: null }
+
+  const latestTime = Date.parse(latest.recorded_at)
+  const windowStart = latestTime - 10 * 24 * 60 * 60 * 1000
+  const windowMeasurements = bloodPressureRows.filter((measurement) => {
+    const recordedAt = Date.parse(measurement.recorded_at)
+    return recordedAt >= windowStart && recordedAt <= latestTime
+  })
+
+  return {
+    measurements: windowMeasurements,
+    startsAt: new Date(windowStart).toISOString(),
+    endsAt: latest.recorded_at,
+  }
+}
+
 /**
  * Determines how mature the user's personal history is.
  */
@@ -570,43 +607,32 @@ export function evaluateClinicalTrends10Day(
   measurements: MeasurementForAnalysis[],
   activities: ActivityContextForAnalysis[] = []
 ): ClinicalEvaluationResult {
-  if (!measurements || measurements.length === 0) {
+  const windowReadings = selectLatestTenDayMonitoringWindow(measurements ?? []).measurements
+  if (windowReadings.length === 0) {
     return {
       status: 'learning',
-      title: 'Baseline Learning (0/5)',
-      message: 'Aura is collecting your initial health data to build a 10-day personal baseline.'
+      title: 'No blood-pressure readings found',
+      message: 'Insights did not receive any saved blood-pressure readings for this account. Add or sync readings in Health Data, then refresh. If readings already exist, check that you are signed into the same account.'
     }
   }
 
-  const sorted = sortMeasurements(measurements)
-  const tenDaysAgo = Date.now() - 10 * 24 * 60 * 60 * 1000
-  const windowReadings = sorted.filter(
-    (m) => {
-      const time = new Date(m.recorded_at).getTime()
-      return Number.isFinite(time) && time >= tenDaysAgo && time <= Date.now()
-    }
-  )
-
-  const bloodPressureReadings = windowReadings.filter(
-    (measurement) => measurement.systolic_mmhg !== null || measurement.diastolic_mmhg !== null,
-  )
-  const readingDays = new Set(bloodPressureReadings.map((measurement) => {
+  const readingDays = new Set(windowReadings.map((measurement) => {
     const date = new Date(measurement.recorded_at)
     return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
   }))
 
-  if (bloodPressureReadings.length < 2 || readingDays.size < 2) {
+  if (readingDays.size < 2) {
     return {
       status: 'learning',
       title: 'Building a blood pressure pattern',
-      message: 'Add blood pressure readings on at least two different days in the last 10 days. A single high reading is not enough to identify a pattern.'
+      message: `The latest saved 10-day window contains ${windowReadings.length} blood-pressure reading${windowReadings.length === 1 ? '' : 's'} across ${readingDays.size} day${readingDays.size === 1 ? '' : 's'}. Add readings on another day to compare a pattern. A single high reading is not enough to identify one.`
     }
   }
 
-  const systolicValues = bloodPressureReadings
+  const systolicValues = windowReadings
     .map((m) => m.systolic_mmhg)
     .filter((v): v is number => v !== null)
-  const diastolicValues = bloodPressureReadings
+  const diastolicValues = windowReadings
     .map((measurement) => measurement.diastolic_mmhg)
     .filter((value): value is number => value !== null)
   const average = (values: number[]) => values.length
@@ -616,7 +642,7 @@ export function evaluateClinicalTrends10Day(
   const averageDiastolic = average(diastolicValues)
   const averageLabel = `${averageSystolic === null ? '—' : Math.round(averageSystolic)}/${averageDiastolic === null ? '—' : Math.round(averageDiastolic)} mmHg`
 
-  const activityNearReading = bloodPressureReadings.some((measurement) => {
+  const activityNearReading = windowReadings.some((measurement) => {
     const measurementTime = Date.parse(measurement.recorded_at)
     return activities.some((activity) => {
       const activityTime = Date.parse(activity.occurred_at)
