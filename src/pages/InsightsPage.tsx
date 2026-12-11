@@ -13,7 +13,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { useAuth } from '../context/AuthContext'
 import { getSupabaseClient } from '../lib/supabase'
 import { evaluateClinicalTrends10Day, type MeasurementForAnalysis, type ActivityContextForAnalysis } from '../utils/healthAnalysis'
-import { PilatesStudio } from '../components/PilatesStudio'
+import { MovementGuide } from '../components/MovementGuide'
 
 export function InsightsPage() {
   const { user } = useAuth()
@@ -172,7 +172,7 @@ export function InsightsPage() {
           )}
         </Card>
 
-        <PilatesStudio patternStatus={clinicalEvaluation.status} movementHoldReason={movementHoldReason} />
+        <MovementGuide patternStatus={clinicalEvaluation.status} movementHoldReason={movementHoldReason} />
 
         <Card className={`p-5 border ${heartbeatSymptoms.length ? 'border-amber-400/35 bg-amber-400/5' : 'border-line bg-ink'}`}>
           <div className="flex items-start gap-3">
