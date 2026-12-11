@@ -12,7 +12,7 @@ import { Card } from '../components/ui/Card'
 import { PageHeader } from '../components/ui/PageHeader'
 import { useAuth } from '../context/AuthContext'
 import { getSupabaseClient } from '../lib/supabase'
-import { evaluateClinicalTrends10Day, selectLatestTenDayMonitoringWindow, type MeasurementForAnalysis, type ActivityContextForAnalysis } from '../utils/healthAnalysis'
+import { analyzeHeartRatePattern, evaluateClinicalTrends10Day, selectLatestTenDayMonitoringWindow, type MeasurementForAnalysis, type ActivityContextForAnalysis } from '../utils/healthAnalysis'
 
 export function InsightsPage() {
   const { user } = useAuth()
@@ -47,7 +47,7 @@ export function InsightsPage() {
         // unrelated optional columns from preventing the web view from loading.
         const { data: measData, error: measurementError } = await supabase
           .from('health_measurements')
-          .select('id, recorded_at, systolic_mmhg, diastolic_mmhg')
+          .select('id, recorded_at, heart_rate_bpm, resting_heart_rate_bpm, systolic_mmhg, diastolic_mmhg')
           .eq('user_id', user.id)
           .order('recorded_at', { ascending: false })
           .limit(1000)
@@ -55,7 +55,8 @@ export function InsightsPage() {
         if (measurementError) throw measurementError
         setMeasurements((measData ?? []).map((reading) => ({
           ...reading,
-          heart_rate_bpm: null,
+          heart_rate_bpm: reading.heart_rate_bpm ?? null,
+          resting_heart_rate_bpm: reading.resting_heart_rate_bpm ?? null,
           spo2_pct: null,
           temperature_c: null,
           steps: null,
@@ -96,6 +97,7 @@ export function InsightsPage() {
 
   const clinicalEvaluation = evaluateClinicalTrends10Day(measurements, activities)
   const monitoringWindow = selectLatestTenDayMonitoringWindow(measurements)
+  const heartRatePattern = analyzeHeartRatePattern(measurements)
   const stageTwo = clinicalEvaluation.status === 'hypertension_stage_2'
   const stageOne = clinicalEvaluation.status === 'hypertension_stage_1'
   const recentCutoff = Date.now() - 10 * 24 * 60 * 60 * 1000
@@ -172,21 +174,52 @@ export function InsightsPage() {
               <HeartPulse className="size-5" />
             </div>
             <div>
-              <h2 className="font-display text-base text-snow">
-                {heartbeatSymptoms.length ? 'Recent palpitations or irregular-heartbeat symptoms reported' : 'Heart-rhythm assessment'}
-              </h2>
+              <h2 className="font-display text-base text-snow">Heart-rate trend</h2>
+              {loading ? (
+                <p className="mt-1 text-sm leading-6 text-haze">Loading your saved heart-rate readings…</p>
+              ) : heartRatePattern.status === 'no_readings' ? (
+                <p className="mt-1 text-sm leading-6 text-haze">No heart-rate readings were found for this account. Add or sync heart-rate readings in Health Data to see your recent pattern.</p>
+              ) : (
+                <>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                    <div className="rounded-xl border border-line bg-ink/60 p-3">
+                      <p className="text-xs text-haze">Latest {heartRatePattern.readingType === 'resting' ? 'resting ' : ''}reading</p>
+                      <p className="mt-1 text-xl font-semibold text-snow">{Math.round(heartRatePattern.latestValue ?? 0)} <span className="text-xs font-medium text-haze">bpm</span></p>
+                      <p className="mt-1 text-[11px] text-haze">{heartRatePattern.latestAt ? new Date(heartRatePattern.latestAt).toLocaleString() : '—'}</p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-ink/60 p-3">
+                      <p className="text-xs text-haze">Latest day median</p>
+                      <p className="mt-1 text-xl font-semibold text-snow">{heartRatePattern.latestDayMedian === null ? '—' : Math.round(heartRatePattern.latestDayMedian)} <span className="text-xs font-medium text-haze">bpm</span></p>
+                      <p className="mt-1 text-[11px] text-haze">{heartRatePattern.dayCount} day{heartRatePattern.dayCount === 1 ? '' : 's'} · {heartRatePattern.readingCount} readings</p>
+                    </div>
+                    <div className="rounded-xl border border-line bg-ink/60 p-3">
+                      <p className="text-xs text-haze">Earlier days’ median</p>
+                      <p className="mt-1 text-xl font-semibold text-snow">{heartRatePattern.previousDaysMedian === null ? '—' : Math.round(heartRatePattern.previousDaysMedian)} <span className="text-xs font-medium text-haze">bpm</span></p>
+                      <p className="mt-1 text-[11px] text-haze">Comparison baseline</p>
+                    </div>
+                  </div>
+                  {heartRatePattern.status === 'trend' && heartRatePattern.latestDayMedian !== null && heartRatePattern.previousDaysMedian !== null ? (
+                    <p className="mt-2 text-sm leading-6 text-snow">
+                      {heartRatePattern.changeFromPrevious === 0 ? 'Your latest day median matches the earlier days’ median.' : `Your latest day median is ${Math.abs(Math.round(heartRatePattern.changeFromPrevious ?? 0))} bpm ${heartRatePattern.changeFromPrevious! > 0 ? 'higher' : 'lower'} than the earlier days’ median.`}
+                    </p>
+                  ) : (
+                    <p className="mt-2 text-sm leading-6 text-haze">Aura needs readings from at least two different days to compare this with your recent pattern. Newer readings will not replace the last completed comparison until another multi-day window is available.</p>
+                  )}
+                  {heartRatePattern.hasPendingReadings && <p className="mt-2 text-xs leading-5 text-haze">Newer heart-rate readings are accumulating; the last completed comparison remains visible until a new multi-day window is ready.</p>}
+                </>
+              )}
               {heartbeatSymptoms.length ? (
                 <>
                   <p className="mt-1 text-sm leading-6 text-haze">
-                    You recorded {heartbeatSymptoms[0].name.toLowerCase()} on {new Date(heartbeatSymptoms[0].occurred_at).toLocaleString()}. Recurrent palpitations should be discussed with a healthcare professional; pulse-rate readings alone cannot confirm an arrhythmia.
+                    You also recorded {heartbeatSymptoms[0].name.toLowerCase()} on {new Date(heartbeatSymptoms[0].occurred_at).toLocaleString()}. Recurrent palpitations should be discussed with a healthcare professional; heart-rate readings alone cannot confirm an arrhythmia.
                   </p>
                   <p className="mt-2 text-xs leading-5 text-haze">
                     Seek urgent medical help if palpitations occur with chest pain, fainting, or severe shortness of breath.
                   </p>
                 </>
               ) : (
-                <p className="mt-1 text-sm leading-6 text-haze">
-                  Heart-rate numbers alone cannot detect an irregular rhythm. If you notice palpitations, record them under Health Data → Symptoms and discuss recurring episodes with a healthcare professional.
+                <p className="mt-2 text-xs leading-5 text-haze">
+                  This compares heart-rate numbers, not heartbeat rhythm, and does not adjust for activity. If you notice palpitations, record them under Health Data → Symptoms and discuss recurring episodes with a healthcare professional. <a className="underline decoration-pulse/50 underline-offset-2 hover:text-snow" href="https://www.heart.org/en/health-topics/high-blood-pressure/The-facts-about-high-blood-pressure/all-about-heart-rate-pulse" target="_blank" rel="noreferrer">About heart rate</a>.
                 </p>
               )}
             </div>

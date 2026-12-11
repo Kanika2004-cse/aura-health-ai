@@ -27,6 +27,7 @@ export type MeasurementForAnalysis = {
   id: string
   recorded_at: string
   heart_rate_bpm: number | null
+  resting_heart_rate_bpm?: number | null
   spo2_pct: number | null
   systolic_mmhg: number | null
   diastolic_mmhg: number | null
@@ -188,6 +189,118 @@ export function selectLatestTenDayMonitoringWindow(
   }
 
   return { ...latestWindow, isComplete: false, hasPendingReadings: false }
+}
+
+export type HeartRatePatternResult = {
+  status: 'no_readings' | 'collecting' | 'trend'
+  readingType: 'resting' | 'general'
+  latestValue: number | null
+  latestAt: string | null
+  latestDayMedian: number | null
+  previousDaysMedian: number | null
+  changeFromPrevious: number | null
+  readingCount: number
+  dayCount: number
+  windowEndsAt: string | null
+  hasPendingReadings: boolean
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle]
+}
+
+/**
+ * Summarizes available heart-rate readings as daily medians and compares the
+ * latest analyzed day with earlier days in its ten-day sample window.
+ * This is a rate trend only; it does not evaluate electrical heart rhythm.
+ */
+export function analyzeHeartRatePattern(
+  measurements: MeasurementForAnalysis[],
+): HeartRatePatternResult {
+  const validRows = sortMeasurements(measurements).filter((measurement) => {
+    const recordedAt = Date.parse(measurement.recorded_at)
+    return Number.isFinite(recordedAt) && recordedAt <= Date.now()
+      && (typeof measurement.heart_rate_bpm === 'number' && Number.isFinite(measurement.heart_rate_bpm)
+        || typeof measurement.resting_heart_rate_bpm === 'number' && Number.isFinite(measurement.resting_heart_rate_bpm))
+  })
+  const latestResting = validRows.find((measurement) => typeof measurement.resting_heart_rate_bpm === 'number' && Number.isFinite(measurement.resting_heart_rate_bpm))
+  const latestGeneral = validRows.find((measurement) => typeof measurement.heart_rate_bpm === 'number' && Number.isFinite(measurement.heart_rate_bpm))
+  const readingType: HeartRatePatternResult['readingType'] = latestResting
+    && (!latestGeneral || Date.parse(latestResting.recorded_at) >= Date.parse(latestGeneral.recorded_at))
+    ? 'resting'
+    : 'general'
+  const valueFor = (measurement: MeasurementForAnalysis) => readingType === 'resting'
+    ? measurement.resting_heart_rate_bpm
+    : measurement.heart_rate_bpm
+  const rows = validRows.filter((measurement) => {
+    const value = valueFor(measurement)
+    return typeof value === 'number' && Number.isFinite(value)
+  })
+  if (!rows.length) {
+    return {
+      status: 'no_readings', readingType, latestValue: null, latestAt: null,
+      latestDayMedian: null, previousDaysMedian: null, changeFromPrevious: null,
+      readingCount: 0, dayCount: 0, windowEndsAt: null, hasPendingReadings: false,
+    }
+  }
+
+  const windowFor = (anchor: MeasurementForAnalysis) => {
+    const endTime = Date.parse(anchor.recorded_at)
+    const startTime = endTime - 10 * 24 * 60 * 60 * 1000
+    const windowRows = rows.filter((measurement) => {
+      const recordedAt = Date.parse(measurement.recorded_at)
+      return recordedAt >= startTime && recordedAt <= endTime
+    })
+    const daily = new Map<string, number[]>()
+    for (const measurement of windowRows) {
+      const date = new Date(measurement.recorded_at)
+      const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+      const value = valueFor(measurement) as number
+      daily.set(key, [...(daily.get(key) ?? []), value])
+    }
+    const dailyMedians = [...daily.entries()]
+      .map(([day, values]) => ({ day, median: median(values) }))
+      .sort((a, b) => a.day.localeCompare(b.day))
+    return { windowRows, dailyMedians }
+  }
+
+  let selectedWindow = windowFor(rows[0])
+  let hasPendingReadings = false
+  for (let index = 0; index < rows.length; index += 1) {
+    const candidate = windowFor(rows[index])
+    if (candidate.dailyMedians.length >= 2) {
+      selectedWindow = candidate
+      hasPendingReadings = index > 0
+      break
+    }
+  }
+
+  const daily = selectedWindow.dailyMedians
+  const latestDay = daily.at(-1) ?? null
+  const analyzedLatest = selectedWindow.windowRows[0]
+  const previousDays = daily.slice(0, -1).map((entry) => entry.median)
+  const previousDaysMedian = previousDays.length ? median(previousDays) : null
+  const latestValue = valueFor(analyzedLatest) as number
+  const latestAt = analyzedLatest.recorded_at
+  return {
+    status: daily.length >= 2 ? 'trend' : 'collecting',
+    readingType,
+    latestValue,
+    latestAt,
+    latestDayMedian: latestDay?.median ?? null,
+    previousDaysMedian,
+    changeFromPrevious: latestDay && previousDaysMedian !== null
+      ? latestDay.median - previousDaysMedian
+      : null,
+    readingCount: selectedWindow.windowRows.length,
+    dayCount: daily.length,
+    windowEndsAt: latestDay ? latestAt : null,
+    hasPendingReadings,
+  }
 }
 
 /**
