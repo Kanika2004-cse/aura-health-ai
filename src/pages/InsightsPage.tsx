@@ -200,12 +200,14 @@ export function InsightsPage() {
               <div className="flex size-9 items-center justify-center rounded-xl bg-pulse/10 text-pulse">
                 <Calendar className="size-4" />
               </div>
-              <h3 className="font-display text-sm text-snow">Latest Monitoring Window</h3>
+              <h3 className="font-display text-sm text-snow">Latest Analyzed Window</h3>
             </div>
             <p className="text-xs text-haze">
-              {monitoringWindow.endsAt
-                ? `Latest saved 10-day blood-pressure window ends ${new Date(monitoringWindow.endsAt).toLocaleDateString()} (${monitoringWindow.measurements.length} readings). It stays visible until newer readings move the window forward.`
-                : 'No blood-pressure readings were loaded for this account. Add or sync readings in Health Data, then refresh.'}
+              {!monitoringWindow.endsAt
+                ? 'No blood-pressure readings were loaded for this account. Add or sync readings in Health Data, then refresh.'
+                : monitoringWindow.isComplete
+                  ? `Analyzed 10-day blood-pressure window ending ${new Date(monitoringWindow.endsAt).toLocaleDateString()}: ${monitoringWindow.measurements.length} readings across ${monitoringWindow.dayCount} days. ${monitoringWindow.hasPendingReadings ? 'Newer readings are accumulating; this analysis stays visible until they form a multi-day window.' : 'This analysis stays visible until enough newer readings are available for the next analysis.'}`
+                  : `Collecting the first 10-day sample: ${monitoringWindow.measurements.length} reading${monitoringWindow.measurements.length === 1 ? '' : 's'} across ${monitoringWindow.dayCount} day${monitoringWindow.dayCount === 1 ? '' : 's'}. Aura needs readings from at least two different days to analyze a pattern.`}
             </p>
           </Card>
 

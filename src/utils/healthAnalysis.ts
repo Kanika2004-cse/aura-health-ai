@@ -136,6 +136,9 @@ export type TenDayMonitoringWindow = {
   measurements: MeasurementForAnalysis[]
   startsAt: string | null
   endsAt: string | null
+  dayCount: number
+  isComplete: boolean
+  hasPendingReadings: boolean
 }
 
 /**
@@ -153,20 +156,38 @@ export function selectLatestTenDayMonitoringWindow(
       && (measurement.systolic_mmhg !== null || measurement.diastolic_mmhg !== null)
   })
   const latest = bloodPressureRows[0]
-  if (!latest) return { measurements: [], startsAt: null, endsAt: null }
-
-  const latestTime = Date.parse(latest.recorded_at)
-  const windowStart = latestTime - 10 * 24 * 60 * 60 * 1000
-  const windowMeasurements = bloodPressureRows.filter((measurement) => {
-    const recordedAt = Date.parse(measurement.recorded_at)
-    return recordedAt >= windowStart && recordedAt <= latestTime
-  })
-
-  return {
-    measurements: windowMeasurements,
-    startsAt: new Date(windowStart).toISOString(),
-    endsAt: latest.recorded_at,
+  if (!latest) {
+    return { measurements: [], startsAt: null, endsAt: null, dayCount: 0, isComplete: false, hasPendingReadings: false }
   }
+
+  const windowFor = (anchor: MeasurementForAnalysis) => {
+    const endTime = Date.parse(anchor.recorded_at)
+    const startTime = endTime - 10 * 24 * 60 * 60 * 1000
+    const windowMeasurements = bloodPressureRows.filter((measurement) => {
+      const recordedAt = Date.parse(measurement.recorded_at)
+      return recordedAt >= startTime && recordedAt <= endTime
+    })
+    const days = new Set(windowMeasurements.map((measurement) => {
+      const date = new Date(measurement.recorded_at)
+      return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+    }))
+    return {
+      measurements: windowMeasurements,
+      startsAt: new Date(startTime).toISOString(),
+      endsAt: anchor.recorded_at,
+      dayCount: days.size,
+    }
+  }
+
+  const latestWindow = windowFor(latest)
+  for (let index = 0; index < bloodPressureRows.length; index += 1) {
+    const candidate = windowFor(bloodPressureRows[index])
+    if (candidate.dayCount >= 2) {
+      return { ...candidate, isComplete: true, hasPendingReadings: index > 0 }
+    }
+  }
+
+  return { ...latestWindow, isComplete: false, hasPendingReadings: false }
 }
 
 /**
