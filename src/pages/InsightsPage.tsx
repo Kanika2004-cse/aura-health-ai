@@ -13,7 +13,6 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { useAuth } from '../context/AuthContext'
 import { getSupabaseClient } from '../lib/supabase'
 import { evaluateClinicalTrends10Day, type MeasurementForAnalysis, type ActivityContextForAnalysis } from '../utils/healthAnalysis'
-import { MovementGuide } from '../components/MovementGuide'
 
 export function InsightsPage() {
   const { user } = useAuth()
@@ -102,14 +101,6 @@ export function InsightsPage() {
     return Number.isFinite(reportedAt) && reportedAt >= recentCutoff
       && /palpitation|irregular[\s-]*heart(?:beat| rhythm)|heart[\s-]*flutter/i.test(`${symptom.name} ${symptom.notes ?? ''}`)
   })
-  const movementHoldSymptom = symptoms.find((symptom) => {
-    const reportedAt = Date.parse(symptom.occurred_at)
-    return Number.isFinite(reportedAt) && reportedAt >= recentCutoff
-      && /chest pain|faint(?:ing|ed)?|syncope|shortness of breath|dyspnea|palpitation|irregular[\s-]*heart/i.test(`${symptom.name} ${symptom.notes ?? ''}`)
-  })
-  const movementHoldReason = movementHoldSymptom
-    ? `You recently recorded “${movementHoldSymptom.name}” in your symptoms.`
-    : null
 
   return (
     <>
@@ -171,8 +162,6 @@ export function InsightsPage() {
             </p>
           )}
         </Card>
-
-        <MovementGuide patternStatus={clinicalEvaluation.status} movementHoldReason={movementHoldReason} />
 
         <Card className={`p-5 border ${heartbeatSymptoms.length ? 'border-amber-400/35 bg-amber-400/5' : 'border-line bg-ink'}`}>
           <div className="flex items-start gap-3">
