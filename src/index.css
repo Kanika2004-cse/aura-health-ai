@@ -104,6 +104,28 @@ body {
   }
 }
 
+@keyframes movement-guide-breathe {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(-0.4deg);
+  }
+}
+
+.movement-guide-figure {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: movement-guide-breathe 3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .movement-guide-figure {
+    animation: none;
+  }
+}
+
 .aura-rise {
   animation: aura-rise 0.55s ease-out both;
 }
